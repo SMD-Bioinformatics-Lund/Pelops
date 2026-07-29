@@ -11,6 +11,19 @@ from ilmn.pelops import entities, notifications, repositories
 from ilmn.pelops.callers import caller_factories
 
 
+def detect_contig_style(
+    bam_file: pathlib.Path, reference_filename: Optional[pathlib.Path] = None
+) -> repositories.ContigNamingStyle:
+    """Inspect a BAM/CRAM file's header to determine whether its contigs are
+    "chr"-prefixed or not"""
+    reference = None if reference_filename is None else str(reference_filename)
+    with pysam.AlignmentFile(str(bam_file), reference_filename=reference) as fh:
+        references = fh.references
+    if any(reference.startswith("chr") for reference in references):
+        return repositories.ContigNamingStyle.WITH_CHR_PREFIX
+    return repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+
+
 class SamFlag(enum.IntEnum):
     """All known pysam flags and their numeric representation for sam/bam files"""
 
@@ -133,9 +146,15 @@ class BamFileSegmentCounter(repositories.SegmentCounter):
         repositories.ReadQuery.is_proper_pair: SamFlag.is_proper_pair,
     }
 
-    def __init__(self, bam_file: pathlib.Path, number_of_threads: int = 1):
+    def __init__(
+        self,
+        bam_file: pathlib.Path,
+        number_of_threads: int = 1,
+        reference_filename: Optional[pathlib.Path] = None,
+    ):
         self._bam_file = bam_file
         self._number_of_threads = number_of_threads
+        self._reference_filename = reference_filename
 
     def get_number_of_segments(
         self, exclude: Optional[List[repositories.ReadQuery]] = None
@@ -145,14 +164,17 @@ class BamFileSegmentCounter(repositories.SegmentCounter):
         samflags = [self.lookup[read_query] for read_query in exclude]
         exclude_flag = sum(samflags)
 
-        count: str = pysam.view(  # type: ignore
-            "-@",
-            f"{self._number_of_threads}",
+        args = ["-@", f"{self._number_of_threads}"]
+        if self._reference_filename is not None:
+            args += ["-T", str(self._reference_filename)]
+        args += [
             "--count",
             "--exclude-flag",
             f"{exclude_flag}",
             str(self._bam_file),
-        )
+        ]
+
+        count: str = pysam.view(*args)  # type: ignore
         return int(count.strip())
 
 
@@ -212,10 +234,20 @@ class FilePlacedSegmentRepository(repositories.PlacedSegmentRepository):
         self,
         bam_file: pathlib.Path,
         read_counter: repositories.SegmentCounter,
+        contig_name_translator: Optional[repositories.ContigNameTranslator] = None,
+        reference_filename: Optional[pathlib.Path] = None,
     ):
-        self._bam_file = pysam.AlignmentFile(str(bam_file), "rb")
+        reference = None if reference_filename is None else str(reference_filename)
+        self._bam_file = pysam.AlignmentFile(
+            str(bam_file), "rb", reference_filename=reference
+        )
         self._mate_finder = PysamMateFinder(self._bam_file)
         self._read_counter = read_counter
+        if contig_name_translator is None:
+            contig_name_translator = repositories.ContigNameTranslator(
+                repositories.ContigNamingStyle.WITH_CHR_PREFIX
+            )
+        self._contig_name_translator = contig_name_translator
 
     def get_number_of_segments(
         self, exclude: Optional[List[repositories.ReadQuery]] = None
@@ -241,7 +273,9 @@ class FilePlacedSegmentRepository(repositories.PlacedSegmentRepository):
     def get_mate_exact_position(self, read: entities.PlacedSegment) -> Tuple[str, int]:
         """Get contig name and starting position of read mate"""
         if isinstance(read, entities.PlacedSegment):
-            mate_name = str(read.content.next_reference_name)
+            mate_name = self._contig_name_translator.to_canonical(
+                str(read.content.next_reference_name)
+            )
             mate_start = read.content.next_reference_start + 1
             return mate_name, mate_start
         else:
@@ -265,7 +299,8 @@ class FilePlacedSegmentRepository(repositories.PlacedSegmentRepository):
         self, locations: FrozenSet[entities.GenomicRegion]
     ) -> Iterator[pysam.AlignedSegment]:
         for region in locations:
-            for read in self._bam_file.fetch(region.chrom, region.start, region.end):
+            chrom = self._contig_name_translator.to_file(region.chrom)
+            for read in self._bam_file.fetch(chrom, region.start, region.end):
                 yield read
 
     def _convert_read(
@@ -284,10 +319,18 @@ class PysamSegmentRepositoryFactory(repositories.SegmentRepositoryFactory):
         bam_file: pathlib.Path,
         notification_factory: notifications.NotificationServiceFactory,
         number_of_threads: int = 1,
+        contig_name_translator: Optional[repositories.ContigNameTranslator] = None,
+        reference_filename: Optional[pathlib.Path] = None,
     ):
         self.notification_factory = notification_factory
         self._bam_file = bam_file
         self._number_of_threads = number_of_threads
+        if contig_name_translator is None:
+            contig_name_translator = repositories.ContigNameTranslator(
+                repositories.ContigNamingStyle.WITH_CHR_PREFIX
+            )
+        self._contig_name_translator = contig_name_translator
+        self._reference_filename = reference_filename
 
     def build_counter(
         self,
@@ -313,7 +356,9 @@ class PysamSegmentRepositoryFactory(repositories.SegmentRepositoryFactory):
     ) -> repositories.CachedSegmentCounter:
         """Both the BamFileSegmentCounter and the CachedSegmentCounter need to be unique"""
         result: repositories.SegmentCounter
-        result = BamFileSegmentCounter(self._bam_file, self._number_of_threads)
+        result = BamFileSegmentCounter(
+            self._bam_file, self._number_of_threads, self._reference_filename
+        )
         if with_notification:
             notification_service = self.notification_factory.build()
             result = notifications.NotifySegmentCounter(result, notification_service)
@@ -326,5 +371,10 @@ class PysamSegmentRepositoryFactory(repositories.SegmentRepositoryFactory):
         total_number_of_reads: Optional[int],
     ) -> repositories.PlacedSegmentRepository:
         counter = self.build_counter(features, total_number_of_reads)
-        result = FilePlacedSegmentRepository(self._bam_file, counter)
+        result = FilePlacedSegmentRepository(
+            self._bam_file,
+            counter,
+            self._contig_name_translator,
+            self._reference_filename,
+        )
         return result

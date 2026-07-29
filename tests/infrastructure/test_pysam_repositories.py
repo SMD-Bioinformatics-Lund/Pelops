@@ -251,6 +251,39 @@ class TestPlacedSegmentRepository:
         assert pos == 105607021
 
 
+class TestDetectContigStyle:
+    def test_detects_chr_prefixed_file(self, bam_file):
+        observed = pysam_repositories.detect_contig_style(bam_file)
+        assert observed == repositories.ContigNamingStyle.WITH_CHR_PREFIX
+
+    def test_detects_bare_contig_file(self, tmp_path):
+        no_chr_bam = tmp_path / "no_chr.bam"
+        header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 1000, "SN": "4"}]}
+        with pysam.AlignmentFile(str(no_chr_bam), "wb", header=header):
+            pass
+        observed = pysam_repositories.detect_contig_style(no_chr_bam)
+        assert observed == repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+
+
+class TestFilePlacedSegmentRepositoryContigTranslation:
+    def test_get_translates_canonical_region_to_file_style_before_fetch(
+        self, bam_file
+    ):
+        counter = pysam_repositories.BamFileSegmentCounter(bam_file)
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        repository = pysam_repositories.FilePlacedSegmentRepository(
+            bam_file, counter, translator
+        )
+        # bam_file uses "chr"-prefixed contigs, so a WITHOUT_CHR_PREFIX
+        # translator stripping "chr" from the canonical region should make
+        # fetch fail to find the (mis-translated) contig
+        locations = tuple([entities.GenomicRegion("chr4", 190066935, 190093279)])
+        with pytest.raises(ValueError):
+            list(repository.get(locations, exclude=[]))
+
+
 class TestSegmentCounterFactory:
     counter_test_cases = [
         pytest.param(

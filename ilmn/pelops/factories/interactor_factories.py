@@ -2,7 +2,7 @@ import enum
 import pathlib
 from typing import List, Optional
 
-from ilmn.pelops import notifications
+from ilmn.pelops import notifications, repositories
 from ilmn.pelops.callers import caller_factories
 from ilmn.pelops.infrastructure import blacklist_region_repository, pysam_repositories
 from ilmn.pelops.interactors import classify_interactor
@@ -30,16 +30,25 @@ class InteractorFactory:
         cli_args: Optional[List[str]] = None,
         bedfile: Optional[pathlib.Path] = None,
         silent: bool = False,
+        reference_filename: Optional[pathlib.Path] = None,
     ) -> classify_interactor.ClassifyInteractor:
         notification_factory = notifications.SimpleNotificationServiceFactory(
             silent=False
         )
+        contig_naming_style = pysam_repositories.detect_contig_style(
+            bam_file, reference_filename
+        )
+        contig_name_translator = repositories.ContigNameTranslator(contig_naming_style)
         segment_repo_factory = pysam_repositories.PysamSegmentRepositoryFactory(
-            bam_file, notification_factory, number_of_threads
+            bam_file,
+            notification_factory,
+            number_of_threads,
+            contig_name_translator,
+            reference_filename,
         )
 
         region_repo_factory = blacklist_region_repository.FileRegionRepositoryFactory(
-            bedfile
+            bedfile, contig_name_translator
         )
         candidate_region_caller_factory = caller_factories.CandidateRegionCallerFactory(
             region_repo_factory, segment_repo_factory

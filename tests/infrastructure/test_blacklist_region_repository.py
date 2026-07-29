@@ -86,6 +86,22 @@ class TestBlackListRegionRepository:
         with pytest.raises(blacklist_region_repository.InvalidRegionError):
             repo.get(entities.RegionsName.BLACKLIST)
 
+    def test_get_normalizes_contig_names_without_chr_prefix(self, tmp_path):
+        bed_file = tmp_path / "no_chr.bed"
+        bed_file.write_text("1\t213941196\t213942363\n")
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        repo = blacklist_region_repository.BlackListRegionRepository(
+            bed_file, contig_name_translator=translator
+        )
+        observed = repo.get(entities.RegionsName.BLACKLIST)
+        expected = entities.CompoundRegion(
+            entities.RegionsName.BLACKLIST,
+            frozenset([entities.GenomicRegion("chr1", 213941196, 213942363)]),
+        )
+        assert observed == expected
+
     def test_get_for_each_named_region_name(self, bedfile):
         repo = blacklist_region_repository.BlackListRegionRepository(bedfile)
         skip_regions = [entities.RegionsName.UNNAMED]

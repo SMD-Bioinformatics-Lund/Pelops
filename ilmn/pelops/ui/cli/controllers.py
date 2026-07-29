@@ -101,6 +101,14 @@ def populate_classify_parser(classify_parser: argparse.ArgumentParser) -> None:
         metavar="FILE",
     )
     classify_parser.add_argument(
+        "--reference",
+        help="""Path to the reference FASTA used to align the input file.
+            Required for CRAM files whose reference cannot be resolved
+            automatically (e.g. masked genomes), so htslib can decode the
+            file without querying a remote reference registry.""",
+        metavar="FILE",
+    )
+    classify_parser.add_argument(
         "--silent", help="Disable logging", default=False, action="store_true"
     )
     classify_parser.add_argument(
@@ -145,6 +153,8 @@ class CliController:
             factory_args["output_dir"] = pathlib.Path(parsed_args.export)
         if getattr(parsed_args, "filter_regions") is not None:
             factory_args["bedfile"] = pathlib.Path(parsed_args.filter_regions)
+        if getattr(parsed_args, "reference") is not None:
+            factory_args["reference_filename"] = pathlib.Path(parsed_args.reference)
         return factory_args
 
     def _get_request(

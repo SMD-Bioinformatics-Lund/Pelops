@@ -77,6 +77,45 @@ class PlacedSegmentRepository(SegmentCounter):
         """Get contig name and starting position of read mate"""
 
 
+class ContigNamingStyle(enum.Enum):
+    """Naming convention used for contigs in an input BAM/CRAM file.
+
+    Pelops' builtin regions (BuiltinRegionRepository) are always defined
+    using WITH_CHR_PREFIX names (e.g. "chr4"). Input alignment files may
+    instead use bare contig names (e.g. "4")."""
+
+    WITH_CHR_PREFIX = enum.auto()
+    WITHOUT_CHR_PREFIX = enum.auto()
+
+
+class ContigNameTranslator:
+    """Translate contig names between Pelops' canonical "chr"-prefixed
+    representation and the naming convention actually used by an input
+    BAM/CRAM file, so a single builtin region table can be reused regardless
+    of the input file's contig naming convention."""
+
+    def __init__(self, style: ContigNamingStyle):
+        self._style = style
+
+    def to_canonical(self, chrom: str) -> str:
+        """Translate a contig name as read from the input file into
+        Pelops' canonical "chr"-prefixed representation"""
+        if self._style is ContigNamingStyle.WITHOUT_CHR_PREFIX and not chrom.startswith(
+            "chr"
+        ):
+            return f"chr{chrom}"
+        return chrom
+
+    def to_file(self, chrom: str) -> str:
+        """Translate a canonical "chr"-prefixed contig name into the naming
+        convention used by the input file"""
+        if self._style is ContigNamingStyle.WITHOUT_CHR_PREFIX and chrom.startswith(
+            "chr"
+        ):
+            return chrom[len("chr") :]
+        return chrom
+
+
 class RegionRepository(abc.ABC):
     @abc.abstractmethod
     def get(self, name: entities.RegionsName) -> entities.CompoundRegion:

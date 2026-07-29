@@ -41,6 +41,44 @@ class TestNotifySegmentCounter:
         assert observed == 1234
 
 
+class TestContigNameTranslator:
+    def test_to_canonical_with_chr_prefix_style_leaves_prefixed_name_untouched(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITH_CHR_PREFIX
+        )
+        assert translator.to_canonical("chr4") == "chr4"
+
+    def test_to_canonical_without_chr_prefix_style_adds_prefix(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        assert translator.to_canonical("4") == "chr4"
+
+    def test_to_canonical_without_chr_prefix_style_is_idempotent(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        assert translator.to_canonical("chr4") == "chr4"
+
+    def test_to_file_with_chr_prefix_style_leaves_prefixed_name_untouched(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITH_CHR_PREFIX
+        )
+        assert translator.to_file("chr4") == "chr4"
+
+    def test_to_file_without_chr_prefix_style_strips_prefix(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        assert translator.to_file("chr4") == "4"
+
+    def test_to_file_without_chr_prefix_style_is_idempotent(self):
+        translator = repositories.ContigNameTranslator(
+            repositories.ContigNamingStyle.WITHOUT_CHR_PREFIX
+        )
+        assert translator.to_file("4") == "4"
+
+
 class TestBuiltinRegionRepository:
     @pytest.fixture
     def region_repository(self):

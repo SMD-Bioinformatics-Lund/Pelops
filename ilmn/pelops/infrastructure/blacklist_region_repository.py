@@ -13,10 +13,18 @@ class InvalidRegionError(ValueError):
 
 class BlackListRegionRepository(repositories.RegionRepository):
     def __init__(
-        self, file: pathlib.Path, performs_check_at_init: bool = False
+        self,
+        file: pathlib.Path,
+        performs_check_at_init: bool = False,
+        contig_name_translator: Optional[repositories.ContigNameTranslator] = None,
     ) -> None:
         self.__file = file
         self.__builtin_repo = repositories.BuiltinRegionRepository()
+        if contig_name_translator is None:
+            contig_name_translator = repositories.ContigNameTranslator(
+                repositories.ContigNamingStyle.WITH_CHR_PREFIX
+            )
+        self.__contig_name_translator = contig_name_translator
         if performs_check_at_init:
             self.get(entities.RegionsName.BLACKLIST)
 
@@ -33,8 +41,9 @@ class BlackListRegionRepository(repositories.RegionRepository):
             for line in fh:
                 if not (line.startswith("#") or line.startswith("track")):
                     columns = self.__split_on_whitespaces(line)
+                    chrom = self.__contig_name_translator.to_canonical(columns[0])
                     region = entities.GenomicRegion(
-                        columns[0], int(columns[1]), int(columns[2])
+                        chrom, int(columns[1]), int(columns[2])
                     )
                     self.__raise_if_invalid_order(region)
                     self.__raise_if_invalid_region(region)
@@ -56,8 +65,17 @@ class BlackListRegionRepository(repositories.RegionRepository):
 
 
 class FileRegionRepositoryFactory(repositories.RegionRepositoryFactory):
-    def __init__(self, blacklist_bed_file: Optional[pathlib.Path] = None):
+    def __init__(
+        self,
+        blacklist_bed_file: Optional[pathlib.Path] = None,
+        contig_name_translator: Optional[repositories.ContigNameTranslator] = None,
+    ):
         self.__bed_file = blacklist_bed_file
+        if contig_name_translator is None:
+            contig_name_translator = repositories.ContigNameTranslator(
+                repositories.ContigNamingStyle.WITH_CHR_PREFIX
+            )
+        self.__contig_name_translator = contig_name_translator
 
     def build(
         self, repo_type: repositories.RegionRepoType
@@ -69,7 +87,9 @@ class FileRegionRepositoryFactory(repositories.RegionRepositoryFactory):
                 )
             else:
                 return BlackListRegionRepository(
-                    self.__bed_file, performs_check_at_init=True
+                    self.__bed_file,
+                    performs_check_at_init=True,
+                    contig_name_translator=self.__contig_name_translator,
                 )
         else:
             return repositories.BuiltinRegionRepository()
